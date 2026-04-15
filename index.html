@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TSI Photo Log System V21.0 (PRO with Live Camera)</title>
+    <script async src="https://docs.opencv.org/4.5.4/opencv.js" onload="cvReady()"></script>
+    <style>
+        :root {
+            --primary: #354B9C; --secondary: #727376; --success: #27ae60; --danger: #c0392b; --bg: #f4f4f5; --frame: #e74c3c;
+        }
+
+        /* Strict rule to prevent borders/padding from breaking the grid */
+        * { box-sizing: border-box; }
+
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: var(--bg); margin: 0; padding: 0; color: #333; }
+
+        /* Loader */
+        #cv-loader { background: #333; color: #fff; text-align: center; padding: 5px; font-size: 13px; position: fixed; width: 100%; top: 0; z-index: 1000; font-weight: bold; }
+
+        /* Hero Section */
+        #landing-page { display: flex; flex-direction: column; align-items: center; } 
+        .hero { width: 100%; height: 50vh; background: var(--secondary) url('bridge_bg.jpg') no-repeat center center; background-size: cover; position: relative; display: flex; justify-content: center; align-items: center; border-bottom: 5px solid var(--primary); }
+        .logo-box { position: absolute; top: 20px; right: 20px; width: 100px; height: 90px; background: rgba(255,255,255,0.95) url('logo.png') no-repeat center center; background-size: contain; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); z-index: 100; }
+        .hero-title { background: rgba(53, 75, 156, 0.85); color: white; padding: 25px 50px; border-radius: 10px; text-align: center; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
+        .btn-start { margin-top: -30px; padding: 18px 55px; font-size: 20px; background: var(--primary); color: white; border: none; border-radius: 50px; cursor: pointer; font-weight: bold; z-index: 50; transition: 0.3s; box-shadow: 0 6px 20px rgba(0,0,0,0.3); }
+
+        /* App Screen */
+        #app-screen { display: none; padding: 25px; }
+        
+        .top-nav { display: flex; justify-content: space-between; align-items: center; background: white; padding: 12px 25px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .nav-left { display: flex; align-items: center; gap: 20px; }
+        .cv-status { font-size: 13px; font-weight: bold; padding: 5px 10px; border-radius: 5px; background: #fdfdfd; border: 1px solid #ddd; }
+
+        .control-panel { background: white; padding: 25px; border-radius: 8px; margin-bottom: 25px; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 15px; align-items: end; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .input-group { display: flex; flex-direction: column; gap: 6px; }
+        label { font-weight: bold; font-size: 13px; color: var(--primary); }
+        button { cursor: pointer; color: white; border: none; font-weight: bold; padding: 10px 15px; border-radius: 6px; }
+        
+        /* Reduced screen size by ~30% for better preview */
+        #main-report { max-width: 950px; margin: 0 auto; }
+
+        /* Grid Layout */
+        .section-header { margin-top: 20px; border-bottom: 2px solid var(--primary); color: var(--primary); padding-bottom: 8px; font-size: 22px; }
+        
+        /* PERFECT 6-COLUMN GRID */
+        .grid-container { display: grid; grid-template-columns: repeat(6, 1fr); gap: 15px; margin-top: 15px; margin-bottom: 30px; }
+        .report-item { background: white; border: 1px solid #ddd; padding: 12px; display: flex; flex-direction: column; box-shadow: 0 2px 5px rgba(0,0,0,0.02); }
+        
+        /* STRICT 3 AND 2 DISTRIBUTION */
+        .format-standard { grid-column: span 2; } /* 6/2 = 3 IN A ROW (Receipts) */
+        .format-medium { grid-column: span 3; }   /* 6/3 = 2 IN A ROW (Odometer) */
+
+        /* FRAMES */
+        .print-frame { 
+            width: 100%; overflow: hidden; border: 2px dashed var(--frame); 
+            background: #fff; position: relative; cursor: grab; resize: both; 
+            min-height: 150px;
+        }
+        .print-frame:active { cursor: grabbing; }
+        .format-medium .print-frame { aspect-ratio: 1.6 / 1; height: auto; resize: none; }
+
+        /* OpenCV Absolute Positioning */
+        .item-img { position: absolute; pointer-events: none; }
+        
+        .item-meta { background: var(--primary); color: white; padding: 6px 12px; font-size: 11px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; border-radius: 3px 3px 0 0; }
+        .item-meta input { border: none; font-size: 11px; padding: 2px; border-radius: 3px; background: #fff; color: #333; outline: none; }
+        .item-label { width: 100%; border: 1px solid #eee; padding: 6px; font-weight: bold; text-align: center; margin-bottom: 5px; color: var(--primary); border-radius: 4px; outline: none; font-size: 13px; }
+        
+        /* Hide duplicate text on screen */
+        .p-date { display: none; }
+
+        .status-toggle { font-size: 11px; display: flex; justify-content: center; gap: 15px; margin-top: 10px; padding: 8px; background: #f0f0f0; border-radius: 4px; }
+        .zoom-hint { font-size: 10px; color: #888; text-align: center; margin-top: 5px; }
+
+        /* PDF Printing Rules */
+        @media print {
+            .no-print { display: none !important; }
+            .empty-section { display: none !important; } /* Hide empty headers during printing */
+            .p-date { display: block !important; margin-bottom: 4px; font-size: 13px;} 
+            .item-label.no-print { display: none !important; }
+
+            body { background: white; padding: 0; margin: 0; }
+            #main-report { max-width: 100% !important; margin: 0 !important; }
+            
+            /* PRINT: Perfect 6-column grid */
+            .grid-container { grid-template-columns: repeat(6, 1fr) !important; display: grid !important; gap: 10px !important; }
+            
+            .format-standard { grid-column: span 2 !important; } /* STRICTLY 3 IN A ROW (Receipts) */
+            .format-medium { grid-column: span 3 !important; }   /* STRICTLY 2 IN A ROW (Odometer) */
+
+            .report-item { border: 1px solid #000; page-break-inside: avoid; margin-bottom: 20px; box-shadow: none; padding: 8px; }
+            .print-frame { border: none !important; resize: none !important; }
+            .item-label { border: none; font-size: 14px; padding: 0; background: transparent;}
+            
+            @page { margin: 10mm; size: A4 portrait; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="cv-loader">⏳ Init OpenCV Scanner... Please wait.</div>
+
+    <div id="landing-page" class="no-print">
+        <div class="hero"><div class="logo-box"></div><div class="hero-title"><h1>TSI Photo Reporting</h1><p>OpenCV Powered Scanning</p></div></div>
+        <button id="btn-start" class="btn-start" onclick="openApp()" disabled style="background:#777;">LOADING SCANNER...</button>
+    </div>
+
+    <div id="app-screen">
+        <div class="top-nav no-print">
+            <div class="nav-left">
+                <h2 style="color: var(--primary); margin:0;">Report Dashboard</h2>
+                <div id="cv-status" class="cv-status" style="color:var(--danger);">🔴 Scanner Loading...</div>
+            </div>
+            <button style="background:var(--secondary)" onclick="window.location.href='https://osim.tsigroup.ca/login?next=https://osim.tsigroup.ca/'">Exit to OSIM</button>
+        </div>
+
+        <div class="control-panel no-print">
+            <div class="input-group">
+                <label>1. Photos (Gallery)</label>
+                <input type="file" id="fileIn" accept="image/*" multiple>
+            </div>
+            <div class="input-group"><label>2. Base Date</label><input type="date" id="dateIn"></div>
+            <div class="input-group">
+                <label>3. Category</label>
+                <select id="typeIn" onchange="toggleInputs()">
+                    <option value="expense">Other Expenses</option>
+                    <option value="gas">Fuel / Gas</option>
+                    <option value="odo">Odometer</option>
+                </select>
+            </div>
+            <div class="input-group" id="p-box">
+                <label>4. Purpose</label>
+                <input list="p-hints" id="pIn" placeholder="Search..."><datalist id="p-hints"></datalist>
+            </div>
+            <div class="input-group">
+                <label>5. Layout</label>
+                <select id="fmtIn">
+                    <option value="standard">Standard (Receipts)</option>
+                    <option value="medium">Medium (Odometer)</option>
+                </select>
+            </div>
+            
+            <div class="input-group" style="flex-direction: row; gap: 10px; align-items: flex-end;">
+                <button id="addBtn" style="background:var(--success); flex: 1;" onclick="addItems()" disabled>ADD FILES</button>
+                <button id="camBtn" style="background:#8e44ad; flex: 1;" onclick="document.getElementById('cameraIn').click()" disabled>📸 SNAP</button>
+                <input type="file" id="cameraIn" accept="image/*" capture="environment" style="display:none;" onchange="addFromCamera()">
+            </div>
+        </div>
+
+        <div class="top-nav no-print">
+            <div>
+                <button style="background:var(--primary); padding:10px 20px;" onclick="window.print()">GENERATE PDF</button>
+                <button style="background:var(--secondary); margin-left:10px; padding:10px 20px;" onclick="doSort()">SORT BY DATE</button>
+            </div>
+            <button style="background:var(--danger); padding:10px 20px;" onclick="clearAll()">RESET SESSION</button>
+        </div>
+
+        <div id="main-report">
+            <div id="wrap-expense" class="print-section">
+                <h3 class="section-header">Expense Receipts</h3>
+                <div id="grid-expense" class="grid-container"></div>
+            </div>
+            <div id="wrap-gas" class="print-section">
+                <h3 class="section-header">Gas & Fuel</h3>
+                <div id="grid-gas" class="grid-container"></div>
+            </div>
+            <div id="wrap-odo" class="print-section">
+                <h3 class="section-header">Odometer Log</h3>
+                <div id="grid-odo" class="grid-container"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let reportData = { expense: [], gas: [], odo: [] };
+        
+        let purposes = [
+            'Accommodation', 'Breakfast', 'Coffee & Beverages', 'Dinner', 'Equipment Rental', 
+            'Field Supplies', 'Field Tools', 'Gas / Fuel', 'Groceries', 'Hardware & Materials', 
+            'Lunch', 'Office Supplies', 'Parking & Tolls', 'PPE & Safety Gear', 'Printing & Plotting', 
+            'Shipping & Couriers', 'Site Consumables', 'Software & Licensing', 'Training & Certifications', 
+            'Travel & Transit'
+        ];
+        
+        let activeId = null, mX=0, mY=0, sX=0, sY=0;
+
+        function cvReady() {
+            let btn = document.getElementById('btn-start');
+            btn.disabled = false;
+            btn.style.background = 'var(--primary)';
+            btn.innerText = 'START REPORTING';
+            
+            let status = document.getElementById('cv-status');
+            status.innerText = '🟢 Scanner Ready';
+            status.style.color = 'var(--success)';
+            
+            document.getElementById('addBtn').disabled = false;
+            document.getElementById('camBtn').disabled = false; // Активуємо камеру
+            setTimeout(() => { document.getElementById('cv-loader').style.display = 'none'; }, 1000);
+            
+            draw();
+        }
+
+        function openApp() {
+            document.getElementById('landing-page').style.display = 'none';
+            document.getElementById('app-screen').style.display = 'block';
+            const dl = document.getElementById('p-hints');
+            purposes.forEach(p => { let o = document.createElement('option'); o.value = p; dl.appendChild(o); });
+            document.getElementById('dateIn').valueAsDate = new Date();
+            toggleInputs();
+        }
+
+        function toggleInputs() {
+            const t = document.getElementById('typeIn').value;
+            const pBox = document.getElementById('p-box');
+            const fmtIn = document.getElementById('fmtIn');
+            
+            if (t === 'odo') { 
+                pBox.style.visibility = 'hidden'; 
+                fmtIn.value = 'medium'; 
+            } else { 
+                pBox.style.visibility = 'visible'; 
+                document.getElementById('pIn').value = (t === 'gas') ? 'Gas / Fuel' : ''; 
+                fmtIn.value = 'standard'; 
+            }
+        }
+
+        function processImageCV(imgSrc, callback) {
+            let img = new Image();
+            img.onload = function() {
+                try {
+                    let mat = cv.imread(img);
+                    let gray = new cv.Mat();
+                    cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY, 0);
+                    
+                    let thresh = new cv.Mat();
+                    cv.threshold(gray, thresh, 120, 255, cv.THRESH_BINARY);
+
+                    let contours = new cv.MatVector();
+                    let hierarchy = new cv.Mat();
+                    cv.findContours(thresh, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+                    let maxArea = 0;
+                    let bestRect = { x: 0, y: 0, width: mat.cols, height: mat.rows };
+
+                    for (let i = 0; i < contours.size(); ++i) {
+                        let rect = cv.boundingRect(contours.get(i));
+                        let area = rect.width * rect.height;
+                        if (area > maxArea && area > (mat.cols * mat.rows * 0.02)) {
+                            maxArea = area; bestRect = rect;
+                        }
+                    }
+
+                    let zoom = (mat.cols / bestRect.width) * 100;
+                    let leftPct = -(bestRect.x / mat.cols) * zoom;
+                    let topPct = -(bestRect.y / mat.rows) * zoom;
+                    let aspect = bestRect.width / bestRect.height;
+
+                    callback({ zoom: zoom, left: leftPct, top: topPct, aspect: aspect });
+
+                    mat.delete(); gray.delete(); thresh.delete(); contours.delete(); hierarchy.delete();
+                } catch(err) {
+                    console.error("OpenCV Error:", err);
+                    callback({ zoom: 100, left: 0, top: 0, aspect: 1/1.5 });
+                }
+            };
+            img.src = imgSrc;
+        }
+
+        // Обробка файлів як з галереї, так і з камери
+        function processFiles(files) {
+            const d = document.getElementById('dateIn').value;
+            const t = document.getElementById('typeIn').value;
+            const p = document.getElementById('pIn').value;
+            const fmt = document.getElementById('fmtIn').value;
+
+            if (files.length === 0 || !d) return alert("Select photos and date.");
+
+            Array.from(files).forEach(f => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const src = e.target.result;
+                    if(t === 'odo') {
+                        const trip = (reportData[t].length % 2 === 0 ? 'Start' : 'Finish');
+                        pushToReport(d, t, p, src, fmt, trip, 100, 0, 0, 1.6, 0, 0);
+                    } else {
+                        processImageCV(src, (res) => {
+                            pushToReport(d, t, p, src, fmt, 'None', res.zoom, res.left, res.top, res.aspect, 0, 0);
+                        });
+                    }
+                };
+                reader.readAsDataURL(f);
+            });
+        }
+
+        function addItems() {
+            processFiles(document.getElementById('fileIn').files);
+            document.getElementById('fileIn').value = '';
+        }
+
+        function addFromCamera() {
+            processFiles(document.getElementById('cameraIn').files);
+            document.getElementById('cameraIn').value = '';
+        }
+
+        function pushToReport(d, t, p, img, fmt, trip, z, l, top, aspect, x, y) {
+            reportData[t].push({ id: Date.now()+Math.random(), date: d, purpose: trip==='None'?p:trip+' Odometer', img, format: fmt, trip, w: z, baseL: l, baseT: top, aspect, x, y });
+            draw();
+        }
+
+        function draw() {
+            let visibleSections = 0;
+
+            ['expense', 'gas', 'odo'].forEach(t => {
+                const grid = document.getElementById(`grid-${t}`);
+                const wrapper = document.getElementById(`wrap-${t}`);
+                grid.innerHTML = '';
+                
+                if(reportData[t].length === 0) {
+                    wrapper.style.display = 'block'; 
+                    wrapper.classList.add('empty-section'); 
+                    return; 
+                }
+
+                wrapper.style.display = 'block';
+                wrapper.classList.remove('empty-section');
+
+                if (visibleSections > 0) {
+                    wrapper.style.pageBreakBefore = 'always';
+                } else {
+                    wrapper.style.pageBreakBefore = 'auto';
+                }
+                visibleSections++;
+
+                reportData[t].forEach((item, i) => {
+                    const card = document.createElement('div');
+                    card.className = `report-item format-${item.format}`;
+                    const dLocal = new Date(new Date(item.date).getTime() + new Date().getTimezoneOffset() * 60000).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'});
+
+                    let toggle = (t === 'odo') ? `
+                        <div class="status-toggle no-print">
+                            <label><input type="radio" name="st-${item.id}" ${item.trip==='Start'?'checked':''} onchange="upd(${item.id},'trip','Start','${t}')"> Start</label>
+                            <label><input type="radio" name="st-${item.id}" ${item.trip==='Finish'?'checked':''} onchange="upd(${item.id},'trip','Finish','${t}')"> Finish</label>
+                        </div>` : '';
+
+                    const frameStyle = (t === 'odo') ? '' : `aspect-ratio: ${item.aspect}; height: auto;`;
+                    
+                    const imgStyle = `width: ${item.w}%; left: ${item.baseL}%; top: ${item.baseT}%; transform: translate(${item.x}px, ${item.y}px);`;
+
+                    card.innerHTML = `
+                        <div class="item-meta">
+                            <input type="date" value="${item.date}" class="no-print" onchange="upd(${item.id},'date',this.value,'${t}')">
+                            <span class="p-date">Date: ${dLocal}</span>
+                            <span>#${i+1}</span>
+                        </div>
+                        <input type="text" list="p-hints" class="item-label no-print" value="${item.purpose}" onchange="upd(${item.id},'purpose',this.value,'${t}')">
+                        <div class="item-label p-date">${item.purpose}</div>
+                        
+                        <div class="print-frame" style="${frameStyle}" onmousedown="beginDrag(event,${item.id})" onwheel="handleZoom(event,${item.id})">
+                            <img src="${item.img}" id="img-${item.id}" class="item-img" style="${imgStyle}">
+                        </div>
+                        <div class="zoom-hint no-print">Hold 'Ctrl' + Scroll to zoom. Drag to pan.</div>
+                        ${toggle}
+                    `;
+                    grid.appendChild(card);
+                });
+            });
+        }
+
+        function findItem(id) { for(let k in reportData) { let f = reportData[k].find(x => x.id === id); if(f) return f; } }
+        
+        function beginDrag(e, id) {
+            const frame = e.currentTarget; 
+            const rect = frame.getBoundingClientRect();
+            if(e.clientX > rect.right - 30 && e.clientY > rect.bottom - 30) return; 
+            
+            activeId = id; mX = e.clientX; mY = e.clientY; 
+            let it = findItem(id); sX = it.x; sY = it.y; 
+            e.preventDefault();
+        }
+
+        window.onmousemove = (e) => {
+            if(!activeId) return; 
+            let it = findItem(activeId);
+            it.x = sX + (e.clientX - mX); 
+            it.y = sY + (e.clientY - mY);
+            
+            const img = document.getElementById(`img-${activeId}`);
+            img.style.transform = `translate(${it.x}px, ${it.y}px)`;
+        };
+
+        window.onmouseup = () => { activeId = null; };
+
+        function handleZoom(e, id) { 
+            if (!e.ctrlKey && !e.metaKey) return; 
+            e.preventDefault(); 
+            let it = findItem(id); 
+            it.w = Math.max(10, it.w + (e.deltaY < 0 ? 5 : -5)); 
+            document.getElementById(`img-${id}`).style.width = it.w + '%'; 
+        }
+
+        function upd(id, k, v, t) { 
+            let obj = findItem(id); 
+            if(obj){ 
+                obj[k] = v; 
+                if(k === 'trip') {
+                    obj.purpose = v + ' Odometer'; 
+                }
+                if(k === 'date' || k === 'trip' || k === 'purpose') draw(); 
+            } 
+        }
+
+        function doSort() { const s = (a, b) => { if(a.date !== b.date) return new Date(a.date)-new Date(b.date); return a.trip === 'Start' ? -1 : 1; }; Object.keys(reportData).forEach(k => reportData[k].sort(s)); draw(); }
+        function clearAll() { if(confirm("Clear current report data?")) { reportData = { expense: [], gas: [], odo: [] }; draw(); } }
+    </script>
+</body>
+</html>
